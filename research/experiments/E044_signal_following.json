@@ -1,0 +1,28 @@
+{
+  "id": "E044",
+  "date": "2026-12-02",
+  "git_commit": "registrering (denne commiten), før noen kode for E044 finnes",
+  "status": "REGISTRERT -- ikke startet. Eierens ønske 2026-12-02: «legg til en konto eller to i papirhandelsystemet hvor det er basic: hvis resultatene av runnet peker på at bitcoin stiger, velger modellen kjøp; hvis det peker på at bitcoin synker, selger modellen så og så mye ... ikke fjern noen kontoer, fordi vi ønsker informasjon».",
+  "why": "Av papirhandelens 118 kontoer hadde 106 aldri handlet etter 16 dager: 53 venter på lang nok historikk (100- og 200-dagersregler), og resten handler bare når en betingelse slår til (trend opp, nytt toppunkt, fall), som ikke skjedde mens Bitcoin falt 8 %. Selv A-familien, som følger signalet én gang i døgnet (kl. 23), kjøpte aldri. Ingen konto følger altså det systemet faktisk sier hver time. To enkle kontoer gjør det, så vi lærer direkte om signalet tjener penger, og om det i så fall er signalet eller kostnadene som avgjør.",
+  "question": "Tjener det å følge systemets KJØP/HOLD/SELG hver time penger på papir framover, med Firis faktiske priser og gebyr, sammenlignet med å kjøpe og holde i samme periode, og er resultatet signalets eller kostnadenes skyld?",
+  "strategy_set": {
+    "version": "ps-1.0 (frosset; et nytt sett om noe endres). pt-1.0 (E042) fortsetter uendret ved siden av; ingen konto fjernes.",
+    "S_signal_all": "«Følger signalet · alt inn/ut»: KJØP → hele kontoen i Bitcoin; SELG → alt selges; HOLD → behold. Papirmotorens hel-inn/hel-ut-modus (agent/papertrade/engine.py), uten stopp.",
+    "S_signal_score": "«Følger signalet · etter styrke»: målandelen i Bitcoin = timens overall_score gjennom rå = 0,5 + score / 0,30, klippet til [0, 1] og rundet til nærmeste trinn 0 / 0,25 / 0,5 / 0,75 / 1 (avrunding halv opp). Ved KJØP-grensen (score ≥ 0,15) er alt inne, ved SELG-grensen (≤ −0,15) er alt ute, og HOLD-sonen gir en del. Papirmotorens størrelsesmodus: det handles når trinnet endrer seg (bånd 0,20), ved full inngang eller full utgang. Å skalere posisjonen etter signalets styrke i faste trinn er vanlig praksis for å slippe å satse alt på ett signal."
+  },
+  "books": {
+    "modell": "Binance-sluttkursen ved informasjonsgrensen (predictions.close_price) for kjøp, salg og verdi; 1,25 % kostnad per side (som E042).",
+    "firi": "Firis faktiske kjøps- og salgskurs: den siste raden i firi_quotes hentet etter signalets informasjonsgrense og senest i denne kjøringen; kjøp til ask, salg til bid, verdi til bid; gebyr 0,7 %. Uten en slik kurs handler ikke Firi-boken den timen (feilen lagres), og posisjonen står.",
+    "nullkost": "Referanse, ikke en konto: samme beslutninger til Binance-sluttkursen uten kostnad. Skiller signalets verdi fra kostnadenes."
+  },
+  "operation": "Én beslutning per prediksjonstime (pipeline 0.2.0), i timesjobbens papirsteg, i rekkefølge. En time behandles bare hvis kjøringen skjer senest 2 timer etter informasjonsgrensen (as_of + 1 t); ellers ingen beslutning den timen (posisjonen står), slik at prisen alltid hører til beslutningen. Ingenting fylles inn bakover. Første time er den første som behandles etter at koden er i drift. Hver konto starter med 500 kr i kontanter i hver bok. Steget kan aldri stoppe timesjobben (feil lagres i paper_errors, exit 0).",
+  "storage": "Egen tabell paper_signal_ledger (én rad per time, strategi og bok; bare tillegg; RLS; API-rollene uten rettigheter; bitcoin_agent SELECT og INSERT). Mobilsiden viser kontoene gjennom det eksisterende dokumentet (paper_snapshot); ingen ny lesetilgang.",
+  "readings": {
+    "running": "Beskrivende når som helst på mobilsiden: verdi, handler, fall fra topp, og verdien uten kostnader.",
+    "registered": "Avlesninger ved 90, 180 og 365 dager fra første time, beskrivende: netto avkastning mot kjøp og hold i samme periode (samme bok og kostnad), mot nullkost-referansen, og eierens mål (andelen 5- og 30-dagersperioder uten tap, med dagens siste verdi, fersk start)."
+  },
+  "what_each_answer_means_decided_in_advance": "Ingen avlesning tillater noe alene; ekte penger krever en egen, uttrykkelig godkjenning (LOW_FREQUENCY_PLAN.md). Slår nullkost-referansen kjøp og hold, men Firi-boken ikke, er det kostnadene som stopper signalet (da er færre og større handler veien, kandidat C). Slår ingen av dem kjøp og hold, har signalet ingen verdi å handle på framover heller, som E001 fant bakover.",
+  "expectation_stated_in_advance": "Mest sannsynlig taper begge kontoene tydelig i Firi-boken: signalet bytter retning ofte, og en hel runde hos Firi koster ~2,5 % (E038: rule-1.0 tapte ~93 % på utviklingsdata). Nullkost-referansen ventes nær kjøp og hold (E001, E017: ingen målbar verdi). Det er nettopp dette eieren vil se live.",
+  "stop_rules": "Stoppes og rapporteres hvis steget skriver noe annet sted enn paper_signal_ledger og paper_errors, leser noe annet enn predictions, firi_quotes og sin egen tabell, eller får timesjobben til å feile.",
+  "result": "(fylles inn ved avlesningene)"
+}
