@@ -105,7 +105,8 @@ def _sql_targets(path: Path) -> set[str]:
 
 def test_paper_trading_writes_only_its_own_tables_and_never_touches_execution_or_research_loaders():
     for f in Path("agent/papertrade").glob("*.py"):
-        assert _sql_targets(f) <= {"paper_days", "paper_ledger", "paper_errors", "firi_quotes", "firi_trades", "paper_snapshot"}, f
+        assert _sql_targets(f) <= {"paper_days", "paper_ledger", "paper_errors", "firi_quotes", "firi_trades", "paper_snapshot",
+                                    "paper_signal_ledger"}, f  # the last: E044, 2026-12-02
         tree = ast.parse(f.read_text(encoding="utf-8"))
         mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
         assert not any(m.startswith("agent.execution") for m in mods), f

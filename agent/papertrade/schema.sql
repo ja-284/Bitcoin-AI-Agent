@@ -97,6 +97,37 @@ CREATE TABLE IF NOT EXISTS paper_snapshot (
     document JSONB NOT NULL
 );
 
+-- (2026-12-02, E044) Kontoene som følger systemets signal hver time: én rad per prediksjonstime, strategi og bok
+-- («nullkost» er en referanse uten kostnad, ikke en konto). Bare tillegg; stengt utenfra som resten.
+CREATE TABLE IF NOT EXISTS paper_signal_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    hour TIMESTAMPTZ NOT NULL CHECK (hour = date_trunc('hour', hour)),   -- predictions.as_of for signalet
+    strategy TEXT NOT NULL CHECK (strategy IN ('S_signal_all', 'S_signal_score')),
+    book TEXT NOT NULL CHECK (book IN ('modell', 'firi', 'nullkost')),
+    strategy_set TEXT NOT NULL CHECK (length(strategy_set) <= 32),
+    signal TEXT NOT NULL CHECK (signal IN ('BUY', 'HOLD', 'SELL')),
+    score DOUBLE PRECISION NOT NULL,
+    target DOUBLE PRECISION CHECK (target IS NULL OR (target >= 0 AND target <= 1)),
+    price_buy DOUBLE PRECISION NOT NULL CHECK (price_buy > 0),
+    price_sell DOUBLE PRECISION NOT NULL CHECK (price_sell > 0),
+    price_mark DOUBLE PRECISION NOT NULL CHECK (price_mark > 0),
+    action TEXT NOT NULL CHECK (action IN ('BUY', 'SELL', 'NONE')),
+    notional DOUBLE PRECISION NOT NULL CHECK (notional >= 0),
+    fee DOUBLE PRECISION NOT NULL CHECK (fee >= 0),
+    cash DOUBLE PRECISION NOT NULL CHECK (cash >= -1e-9),
+    btc DOUBLE PRECISION NOT NULL CHECK (btc >= 0),
+    value DOUBLE PRECISION NOT NULL CHECK (value >= 0),
+    reason TEXT CHECK (reason IS NULL OR reason IN ('signal', 'rebalance')),
+    state JSONB NOT NULL,
+    code_commit TEXT CHECK (length(code_commit) <= 64),
+    price_at TIMESTAMPTZ NOT NULL,                 -- når prisen gjaldt: Firi-kursens hentetid, ellers informasjonsgrensen
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((reason IS NULL) = (action = 'NONE')),
+    CHECK (price_at >= hour + interval '1 hour'),     -- aldri en pris fra før signalet fantes
+    UNIQUE (hour, strategy, book)
+);
+CREATE INDEX IF NOT EXISTS idx_paper_signal_ledger_series ON paper_signal_ledger (strategy, book, hour);
+
 -- Bare tillegg: ingen rad kan endres eller slettes, heller ikke av eieren uten å fjerne triggeren først.
 CREATE OR REPLACE FUNCTION paper_forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -108,6 +139,8 @@ DROP TRIGGER IF EXISTS paper_ledger_append_only ON paper_ledger;
 CREATE TRIGGER paper_ledger_append_only BEFORE UPDATE OR DELETE ON paper_ledger FOR EACH ROW EXECUTE FUNCTION paper_forbid_change();
 DROP TRIGGER IF EXISTS paper_errors_append_only ON paper_errors;
 CREATE TRIGGER paper_errors_append_only BEFORE UPDATE OR DELETE ON paper_errors FOR EACH ROW EXECUTE FUNCTION paper_forbid_change();
+DROP TRIGGER IF EXISTS paper_signal_ledger_append_only ON paper_signal_ledger;
+CREATE TRIGGER paper_signal_ledger_append_only BEFORE UPDATE OR DELETE ON paper_signal_ledger FOR EACH ROW EXECUTE FUNCTION paper_forbid_change();
 DROP TRIGGER IF EXISTS firi_quotes_append_only ON firi_quotes;
 CREATE TRIGGER firi_quotes_append_only BEFORE UPDATE OR DELETE ON firi_quotes FOR EACH ROW EXECUTE FUNCTION paper_forbid_change();
 DROP TRIGGER IF EXISTS firi_trades_append_only ON firi_trades;
@@ -121,7 +154,7 @@ DECLARE
     r text;
     s text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['paper_days', 'paper_ledger', 'paper_errors', 'firi_quotes', 'firi_trades', 'paper_snapshot'] LOOP
+    FOREACH t IN ARRAY ARRAY['paper_days', 'paper_ledger', 'paper_errors', 'firi_quotes', 'firi_trades', 'paper_snapshot', 'paper_signal_ledger'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN

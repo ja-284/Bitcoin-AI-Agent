@@ -24,5 +24,14 @@
   "what_each_answer_means_decided_in_advance": "Ingen avlesning tillater noe alene; ekte penger krever en egen, uttrykkelig godkjenning (LOW_FREQUENCY_PLAN.md). Slår nullkost-referansen kjøp og hold, men Firi-boken ikke, er det kostnadene som stopper signalet (da er færre og større handler veien, kandidat C). Slår ingen av dem kjøp og hold, har signalet ingen verdi å handle på framover heller, som E001 fant bakover.",
   "expectation_stated_in_advance": "Mest sannsynlig taper begge kontoene tydelig i Firi-boken: signalet bytter retning ofte, og en hel runde hos Firi koster ~2,5 % (E038: rule-1.0 tapte ~93 % på utviklingsdata). Nullkost-referansen ventes nær kjøp og hold (E001, E017: ingen målbar verdi). Det er nettopp dette eieren vil se live.",
   "stop_rules": "Stoppes og rapporteres hvis steget skriver noe annet sted enn paper_signal_ledger og paper_errors, leser noe annet enn predictions, firi_quotes og sin egen tabell, eller får timesjobben til å feile.",
+  "presisering_2026_12_02": {
+    "made": "2026-12-02, før første time er bestemt (paper_signal_ledger finnes ikke live ennå), etter en uavhengig gjennomgang av koden.",
+    "points": [
+      "«Det handles når trinnet endrer seg (bånd 0,20)» betyr papirmotorens regel: det handles når forskjellen mellom målandelen og andelen kontoen faktisk har nå, er minst 0,20, eller ved full inngang eller utgang. Etter en stor kursbevegelse kan et trinnskifte derfor bli liggende uten handel. Det er E041s testede regel, uendret.",
+      "En time bestemmes aldri etter en senere time som alt er bestemt (tilstanden går bare framover).",
+      "Hver rad lagrer når prisen gjaldt (price_at): Firi-kursens hentetid i Firi-boken, ellers informasjonsgrensen. Det er aldri en pris fra før signalet fantes.",
+      "På mobilsidens oversikt rangeres timekontoene ikke mot kjøp og hold fra første papirdag (en annen periode). De har sitt eget kort, og kontosiden sammenligner med kjøp og hold fra samme time."
+    ]
+  },
   "result": "(fylles inn ved avlesningene)"
 }

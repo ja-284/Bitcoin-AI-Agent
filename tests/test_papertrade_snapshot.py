@@ -25,7 +25,8 @@ def test_every_strategy_gets_a_readable_norwegian_name():
     assert P.nice_name("G_up55_down20") == "Utbrudd 55/20"
     assert P.nice_name("H_BH_tr15") == "Kjøp og hold + glidende stopp 15 %"
     assert P.nice_name("MS_pt-1.0__G_up55_down20__msmore") == "Utbrudd 55/20 · mer ved stor bevegelse"
-    assert {P.family(n) for n in specs} == set(P.FAMILY_NAMES)
+    assert {P.family(n) for n in specs} | {"S"} == set(P.FAMILY_NAMES)  # S: E044's hourly accounts (2026-12-02)
+    assert P.nice_name("S_signal_all") == "Følger signalet · alt inn/ut" and P.family("S_signal_score") == "S"
 
 
 def test_drawdown_and_rolling_no_loss_windows():
@@ -92,7 +93,8 @@ def test_the_demo_is_fictional_and_made_by_the_real_engine():
     assert doc["fictional"] is True and doc["days"][0].startswith("2030")
     for book in ("firi", "modell"):
         accounts = doc["books"][book]["accounts"]
-        assert len(accounts) == 118 and all(len(a["values"]) == 20 for a in accounts)
+        assert len(accounts) == 120 and all(len(a["values"]) == 20 for a in accounts)  # 118 daily + E044's 2 hourly
+        assert sorted(a["id"] for a in accounts if a.get("hourly")) == ["S_signal_all", "S_signal_score"]
     cash = next(a for a in doc["books"]["firi"]["accounts"] if a["id"] == "BASE_cash")
     assert set(cash["values"]) == {500.0} and cash["trades"] == 0
     assert doc["market"]["passive"] is not None and len(doc["market"]["spread_by_hour_utc"]) == 24

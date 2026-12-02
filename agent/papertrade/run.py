@@ -190,7 +190,8 @@ def publish_snapshot() -> str:
     from agent.papertrade import snapshot as P
 
     with get_connection() as conn:
-        doc = P.build_document(*P.read_rows(conn), now=datetime.now(timezone.utc))
+        days, ledger, quotes, trades, errors, signal = P.read_rows(conn)
+        doc = P.build_document(days, ledger, quotes, trades, errors, now=datetime.now(timezone.utc), signal_rows=signal)
         with conn.cursor() as cur:
             cur.execute(UPSERT_SNAPSHOT, {"schema": doc["schema"], "generated_at": doc["generated_at"],
                                           "document": Jsonb(doc)})
@@ -301,6 +302,12 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # the hourly job must never fail because of paper trading
         print(f"paper trading failed ({type(e).__name__}): {e}")
         record_error(None, "run", e)
+    try:  # E044: the accounts that follow the signal every hour (after the market log, so the Firi quote is fresh)
+        from agent.papertrade.signal import run_signal
+        print("paper trading:", run_signal())
+    except Exception as e:
+        print(f"paper trading: signal accounts failed ({type(e).__name__}): {e}")
+        record_error(None, "signal", e)
     try:  # after the decision, so the page shows it; a failure here never touches the ledgers or the job
         print("paper trading:", publish_snapshot())
     except Exception as e:

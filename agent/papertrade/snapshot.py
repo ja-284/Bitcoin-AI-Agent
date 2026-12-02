@@ -20,12 +20,13 @@ START_VALUE = 500.0
 READINGS = (90, 180, 365)
 FIRST_DAY = date(2026, 11, 16)  # E042: første papirdag
 PASSIVE_WINDOW = timedelta(minutes=60)
-NOTE = ("Papirhandel: ingen ekte penger. Signalet har ingen påvist evne til å forutsi kursen, og med 118 strategier "
-        "vil den beste se bedre ut enn den er. Svaret kommer ved avlesningene etter 90, 180 og 365 dager.")
+NOTE = ("Papirhandel: ingen ekte penger. Signalet har ingen påvist evne til å forutsi kursen, og med så mange "
+        "strategier vil den beste se bedre ut enn den er. Svaret kommer ved avlesningene etter 90, 180 og 365 dager.")
 
 FAMILY_NAMES = {
     "A": "Modellens signal", "B": "Trend", "C": "Snitt med margin", "D": "Signal med filter", "E": "Rolig marked",
     "F": "Kjøp etter fall", "G": "Utbrudd", "H": "Med stopp", "MS": "Størrelse", "BASE": "Grunnlinjer",
+    "S": "Følger signalet",  # E044 (2026-12-02): hver time
 }
 SIZE_NAMES = {"msmore": "mer ved stor bevegelse", "msless": "mindre ved stor bevegelse", "vol": "etter svingninger"}
 REASON_NAMES = {"signal": "signal", "stop_loss": "stopp", "trailing_stop": "glidende stopp", "time_stop": "tidsstopp",
@@ -44,6 +45,10 @@ def nice_name(name: str) -> str:
         return "Kjøp og hold"
     if name == "BASE_cash":
         return "Bare kontanter"
+    if name == "S_signal_all":
+        return "Følger signalet · alt inn/ut"
+    if name == "S_signal_score":
+        return "Følger signalet · etter styrke"
     if name.startswith("MS_"):
         _, base, mode = name.split("__")
         return f"{nice_name(base)} · {SIZE_NAMES.get(mode, mode)}"
@@ -198,7 +203,8 @@ def _account(strategy: str, book: str, rows: list[dict], day_index: dict, days_i
 
 
 def _summary(accounts: list[dict]) -> dict:
-    ranked = sorted((a for a in accounts if a["family"] != "BASE"), key=lambda a: -a["ret"])
+    # timekontoene (E044) starter senere: de rangeres ikke mot kjøp og hold fra første papirdag (de har sitt eget kort)
+    ranked = sorted((a for a in accounts if a["family"] not in ("BASE", "S")), key=lambda a: -a["ret"])
     by_id = {a["id"]: a for a in accounts}
     fams: dict[str, list[dict]] = {}
     for a in accounts:
@@ -216,14 +222,15 @@ def _summary(accounts: list[dict]) -> dict:
         "families": [{"family": f, "name": FAMILY_NAMES.get(f, f), "n": len(xs),
                       "active": sum(a["active"] for a in xs), "mean_ret": _r(sum(a["ret"] for a in xs) / len(xs), 5)}
                      for f, xs in sorted(fams.items())],
-        "goal": {k: sum(1 for a in accounts if a[k] and a[k]["share"] >= 0.75 and a[k]["mean"] > 0)
+        "goal": {k: sum(1 for a in accounts if a.get("family") != "S" and a[k] and a[k]["share"] >= 0.75 and a[k]["mean"] > 0)
                  for k in ("no_loss_5", "no_loss_30")},
+        "ranked": len(ranked),
     }
 
 
 def build_document(days: list[dict], ledger: list[dict], quotes: list[dict], trades: list[dict], errors: list[dict],
                    now: datetime, fictional: bool = False, strategy_set: str = "pt-1.0",
-                   first_day: date = FIRST_DAY) -> dict:
+                   first_day: date = FIRST_DAY, signal_rows: list[dict] | None = None) -> dict:
     days = sorted(days, key=lambda d: d["day"])
     day_list = [d["day"] for d in days]
     day_index = {d: i for i, d in enumerate(day_list)}
@@ -235,6 +242,7 @@ def build_document(days: list[dict], ledger: list[dict], quotes: list[dict], tra
             if r["book"] == book:
                 groups.setdefault(r["strategy"], []).append(r)
         accounts = [_account(s, book, rs, day_index, days_info, len(day_list)) for s, rs in sorted(groups.items())]
+        accounts += signal_accounts(signal_rows or [], book, day_list, now.astimezone(timezone.utc).date())  # E044
         books[book] = {"accounts": accounts, "summary": _summary(accounts) if accounts else None}
     # en dag mangler først når 6-timersfristen etter sluttkursen (midnatt UTC) er passert uten en beslutning
     deadline = lambda d: datetime(d.year, d.month, d.day, tzinfo=timezone.utc) + timedelta(days=1, hours=6)
@@ -264,9 +272,63 @@ def build_document(days: list[dict], ledger: list[dict], quotes: list[dict], tra
     }
 
 
+# ---------------------------------------------------------------- E044: the accounts that follow the signal every hour
+
+HOURLY_POINTS = 2160  # timekurven på kontosiden: de siste 90 dagene
+EVENTS_SHOWN = 300    # handlelisten viser de siste 300; `trades` teller alle
+SIGNAL_COSTS = {"modell": 0.0125, "firi": 0.007, "nullkost": 0.0}  # som agent/papertrade/signal.COSTS (testet likt)
+
+
+def _signal_account(strategy: str, book: str, rows: list[dict], nocost: list[dict], day_list: list,
+                    today: date | None = None) -> dict:
+    """En timekonto (E044) i samme form som de daglige, pluss timekurven, kjøp og hold fra samme time og verdien uten
+    kostnader. Dagsverdiene (for målet og listene) er kontoens siste verdi hver UTC-dag."""
+    rows = sorted(rows, key=lambda r: r["hour"])
+    last = rows[-1]
+    end_of_day: dict = {}
+    for r in rows:
+        end_of_day[r["hour"].astimezone(timezone.utc).date()] = r["value"]
+    daily = [end_of_day[d] for d in sorted(end_of_day) if d != today]  # dagens uferdige dag teller ikke som en hel dag
+    c = SIGNAL_COSTS[book]
+    btc0 = START_VALUE * (1 - c) / rows[0]["price_buy"]  # 500 kr i Bitcoin fra kontoens første time, med bokens kostnad
+    tail = rows[-HOURLY_POINTS:]
+    events = [{"day": r["hour"].astimezone(timezone.utc).date().isoformat(),
+               "time": (r["hour"] + timedelta(hours=1)).isoformat(),
+               "price_at": (r.get("price_at") or r["hour"] + timedelta(hours=1)).isoformat(), "action": r["action"],
+               "price": _r(r["price_buy"] if r["action"] == "BUY" else r["price_sell"]), "amount": _r(r["notional"]),
+               "fee": _r(r["fee"]), "reason": r["reason"], "signal": r["signal"]}
+              for r in rows if r["action"] != "NONE"]
+    nc_last = max(nocost, key=lambda r: r["hour"]) if nocost else None
+    exposure = last["btc"] * last["price_mark"] / last["value"] if last["value"] > 0 else 0.0
+    return {
+        "id": strategy, "name": nice_name(strategy), "family": family(strategy), "active": True, "hourly": True,
+        "first_hour": (rows[0]["hour"] + timedelta(hours=1)).isoformat(),  # den første beslutningen (grensen)
+        "value": _r(last["value"]), "ret": _r(last["value"] / START_VALUE - 1, 5),
+        "in_btc": last["btc"] > 0, "exposure": _r(exposure, 3), "trades": len(events),
+        "fees": _r(sum(r["fee"] for r in rows)), "max_dd": _r(max_drawdown([r["value"] for r in rows]), 4),
+        "no_loss_5": no_loss(daily, 5), "no_loss_30": no_loss(daily, 30),
+        "values": [None if d not in end_of_day else _r(end_of_day[d]) for d in day_list],
+        "hourly_series": {"t": [(r["hour"] + timedelta(hours=1)).isoformat() for r in tail],
+                          "v": [_r(r["value"]) for r in tail], "bh": [_r(btc0 * r["price_mark"]) for r in tail]},
+        "buy_hold_same_period": _r(btc0 * last["price_mark"] / START_VALUE - 1, 5),
+        "nocost": None if nc_last is None else {"value": _r(nc_last["value"]),
+                                                 "ret": _r(nc_last["value"] / START_VALUE - 1, 5)},
+        "events": events[-EVENTS_SHOWN:],
+    }
+
+
+def signal_accounts(signal_rows: list[dict], book: str, day_list: list, today: date | None = None) -> list[dict]:
+    out = []
+    for strategy in sorted({r["strategy"] for r in signal_rows}):
+        mine = [r for r in signal_rows if r["strategy"] == strategy and r["book"] == book]
+        if mine:
+            nocost = [r for r in signal_rows if r["strategy"] == strategy and r["book"] == "nullkost"]
+            out.append(_signal_account(strategy, book, mine, nocost, day_list, today))
+    return out
+
 # ---------------------------------------------------------------- reading the database
 
-def read_rows(conn) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict]]:
+def read_rows(conn) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict], list[dict]]:
     """Alle rader dokumentet trenger, på en tilkobling som er satt til bare lesing av den som kaller."""
     def rows(cur, sql):
         cur.execute(sql)
@@ -282,4 +344,11 @@ def read_rows(conn) -> tuple[list[dict], list[dict], list[dict], list[dict], lis
         trades = rows(cur, "SELECT traded_at, side, price, amount, total, fetched_at FROM firi_trades "
                            "WHERE traded_at > now() - interval '30 days' ORDER BY traded_at")
         errors = rows(cur, "SELECT occurred_at, step, error_type FROM paper_errors ORDER BY occurred_at")
-    return days, ledger, quotes, trades, errors
+        try:
+            with conn.transaction():  # et lagringspunkt: feiler E044s tabell, vises bare de daglige kontoene
+                signal = rows(cur, "SELECT hour, strategy, book, signal, score, target, price_buy, price_sell, "
+                                   "price_mark, price_at, action, notional, fee, cash, btc, value, reason "
+                                   "FROM paper_signal_ledger ORDER BY hour")
+        except Exception:  # noqa: BLE001
+            signal = []
+    return days, ledger, quotes, trades, errors, signal

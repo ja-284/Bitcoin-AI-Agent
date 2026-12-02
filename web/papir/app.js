@@ -17,6 +17,12 @@ const FAMILY_RULE = {
   H: "En annen regel, med en stopp som selger hvis kursen faller for mye.",
   MS: "En annen regel, men mer eller mindre penger inne etter hvor store svingninger modellen venter.",
   BASE: "Sammenligning: kjøp og hold, eller bare kontanter.",
+  S: "Følger systemets signal hver time.",
+};
+// E044 (2026-12-02): de to kontoene som følger signalet hver time
+const ACCOUNT_RULE = {
+  S_signal_all: "Følger systemets signal hver time: kjøper for alt på KJØP, selger alt på SELG, beholder på HOLD.",
+  S_signal_score: "Følger systemets signal hver time: jo sterkere kjøpssignal, jo mer i Bitcoin (0, 25, 50, 75 eller 100 %).",
 };
 const REASON = { signal: "signal", stop_loss: "stopp", trailing_stop: "glidende stopp", time_stop: "tidsstopp", rebalance: "justering" };
 
@@ -51,6 +57,7 @@ function pill(r) {
   return h("span", { class: `pill ${cls} num` }, `${arrow} ${signed(r)}`);
 }
 const dayDate = (d) => new Date(`${d}T00:00:00Z`);
+const hourDate = (iso) => new Date(iso).toLocaleString("nb-NO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Oslo" });
 const shortDate = (d, long) => dayDate(d).toLocaleDateString("nb-NO", { day: "numeric", month: "short", year: long ? "numeric" : undefined, timeZone: "UTC" });
 const card = (title, sub, ...kids) => h("section", { class: "card" }, title ? h("h2", {}, title, sub ? h("span", { class: "sub" }, sub) : null) : null, ...kids);
 
@@ -83,7 +90,7 @@ function accountRow(a, rank) {
       h("div", { class: "name" }, a.name),
       h("div", { class: "meta" }, meta.join(" · "), a.in_btc ? h("span", { class: "tag" }, "₿ eier") : null,
         a.active ? null : h("span", { class: "tag" }, "venter"))),
-    spark(a.values, { color: trendColor(a), width: 52 }),
+    spark(a.hourly && a.hourly_series ? a.hourly_series.v.slice(-168) : a.values, { color: trendColor(a), width: 52 }),  // timekontoene: siste 7 døgn
     h("div", { class: "right" }, pill(a.ret), h("span", { class: "value num" }, kr(a.value))));
 }
 
@@ -112,7 +119,7 @@ function overview(after) {
     root.append(foot());
     return root;
   }
-  const ranked = bk.accounts.filter((a) => a.family !== "BASE");
+  const ranked = bk.accounts.filter((a) => a.family !== "BASE" && a.family !== "S");  // timekontoene har eget kort
   // kontoene nå
   const parts = [
     { label: "I pluss", value: sum.in_plus, color: "var(--up)" },
@@ -128,6 +135,11 @@ function overview(after) {
       ringBox(sum.in_btc / sum.accounts, `${sum.in_btc}`, "eier bitcoin nå", "var(--bh)"),
       ringBox(sum.beat_buy_hold / ranked.length, `${sum.beat_buy_hold}`, "slår kjøp og hold", "var(--accent)"),
       goalRing(sum, ranked.length))));
+  const followers = bk.accounts.filter((a) => a.family === "S");
+  if (followers.length) {
+    root.append(card("Følger systemets signal", "hver time", h("div", { class: "list" }, followers.map((a) => accountRow(a))),
+      h("p", { class: "rule", style: "margin:8px 6px 0" }, "Kjøper når kjøringen sier KJØP og selger når den sier SELG. Trykk for å se hva det hadde gitt uten kostnader.")));
+  }
   // bitcoin
   const firi = S.book === "firi";
   const px = firi ? doc.btc.firi_mid : doc.btc.close;
@@ -245,6 +257,28 @@ function foot() {
 }
 
 // ---------------------------------------------------------------- én konto
+function hourlyChart(root, a, after) {
+  const hs = a.hourly_series, n = hs.t.length;
+  const span = { "24": 24, "7": 168, "30": 720, alt: n }[S.range] || n;
+  const from = Math.max(0, n - span);
+  const host = h("div", { class: "chart" });
+  const tabs = h("div", { class: "tabs", role: "group", "aria-label": "Periode" },
+    [["24", "24 t"], ["7", "7 d"], ["30", "30 d"], ["alt", n > 2159 ? "90 d" : "Alt"]].map(([k, l]) => h("button", { "aria-pressed": String(S.range === k), onclick: () => { S.range = k; render(); } }, l)));
+  const idx = new Map(hs.t.map((t, i) => [t, i]));
+  const evByTime = new Map(a.events.map((e) => [e.time, e]));
+  const all = a.events.map((e) => ({ i: (idx.get(e.time) ?? -1) - from, kind: e.action })).filter((m) => m.i >= 0);
+  const markers = all.length > 80 ? [] : all;  // flere enn 80 blir bare støy: velg 24 t eller 7 d for å se dem
+  const series = [{ name: "Denne kontoen", values: hs.v.slice(from), color: "var(--accent)", area: true },
+    { name: "Kjøp og hold (samme start)", values: hs.bh.slice(from), color: "var(--bh)", dash: true }];
+  root.append(card("Utvikling", "verdi i kr, time for time", tabs, host,
+    h("div", { class: "key-row" },
+      series.map((q) => h("span", {}, h("span", { class: `ln${q.dash ? " dash" : ""}`, style: `border-color:${q.color}` }), q.name)),
+      markers.length ? h("span", {}, h("span", { style: "color:var(--up)" }, "▲"), " kjøp  ", h("span", { style: "color:var(--down)" }, "▼"), " salg")
+        : all.length ? h("span", {}, `mange handler: velg 24 t eller 7 d for å se dem`) : null)));
+  after.push(() => lineChart(host, { dates: hs.t.slice(from), series, markers, fmtY: (v, full) => (full ? kr(v) : kr0(v)), fmtDate: hourDate, tip,
+    extra: (i) => { const e = evByTime.get(hs.t[from + i]); return e ? { value: `${e.action === "BUY" ? "▲ Kjøp" : "▼ Salg"} ${kr0(e.amount)}`, label: `signal ${e.signal}` } : null; } }));
+}
+
 function accountPage(id, after) {
   const ids = byId(), a = ids.get(id), root = h("div", { class: "wrap" });
   root.append(h("button", { class: "back", onclick: () => { location.hash = "#/"; } }, "‹ Alle kontoer"));
@@ -257,11 +291,16 @@ function accountPage(id, after) {
     h("div", { class: "acct-tags" },
       h("span", { class: "tag" }, S.doc.familyNames[a.family] || a.family),
       h("span", { class: "tag" }, a.in_btc ? `₿ Eier bitcoin (${pctPlain(a.exposure)})` : "Kontanter"),
-      a.active ? null : h("span", { class: "tag" }, "Venter på data")),
+      a.active ? null : h("span", { class: "tag" }, "Venter på data"),
+      a.hourly ? h("span", { class: "tag" }, "Hver time") : null),
     h("div", { class: "acct-value" }, h("span", { class: "v num" }, kr(a.value)), pill(a.ret)),
-    h("div", { class: "rule" }, `Startet med 500 kr. `, vsBh == null || Math.abs(vsBh) < EPS ? "" :
-      `${nf1.format(Math.abs(vsBh * 100))} prosentpoeng ${vsBh > 0 ? "bedre" : "dårligere"} enn kjøp og hold. `, FAMILY_RULE[a.family] || "")));
+    a.hourly
+      ? h("div", { class: "rule" }, `Startet med 500 kr ${hourDate(a.first_hour)}. Kjøp og hold fra samme time: ${signed(a.buy_hold_same_period)}. `,
+          a.nocost ? h("b", {}, `Uten kostnader: ${kr(a.nocost.value)} (${signed(a.nocost.ret)}). `) : null, ACCOUNT_RULE[a.id] || FAMILY_RULE[a.family] || "")
+      : h("div", { class: "rule" }, `Startet med 500 kr. `, vsBh == null || Math.abs(vsBh) < EPS ? "" :
+      `${nf1.format(Math.abs(vsBh * 100))} prosentpoeng ${vsBh > 0 ? "bedre" : "dårligere"} enn kjøp og hold. `, ACCOUNT_RULE[a.id] || FAMILY_RULE[a.family] || "")));
   // diagrammet
+  if (a.hourly && a.hourly_series) { hourlyChart(root, a, after); } else {
   const n = S.doc.days.length;
   const span = { "7": 7, "30": 30, "90": 90, alt: n }[S.range] || n;
   const from = Math.max(0, n - span);
@@ -279,6 +318,7 @@ function accountPage(id, after) {
       markers.length ? h("span", {}, h("span", { style: "color:var(--up)" }, "▲"), " kjøp  ", h("span", { style: "color:var(--down)" }, "▼"), " salg") : null)));
   after.push(() => lineChart(host, { dates: S.doc.days.slice(from), series, markers, fmtY: (v, full) => (full ? kr(v) : kr0(v)), fmtDate: shortDate, tip,
     extra: (i) => { const e = evByDay.get(S.doc.days[from + i]); return e ? { value: `${e.action === "BUY" ? "▲ Kjøp" : "▼ Salg"} ${kr0(e.amount)}`, label: REASON[e.reason] || "handel" } : null; } }));
+  }
   // ringer
   const nl = (w, d) => (w ? ring({ value: w.share, size: 84, stroke: 8, color: w.share >= 0.75 ? "var(--up)" : "var(--accent)", center: pctPlain(w.share), label: `${pctPlain(w.share)} av ${d}-dagersperiodene uten tap` })
     : ring({ value: 0, size: 84, stroke: 8, center: "–", label: `trenger ${d} dager` }));
@@ -293,11 +333,11 @@ function accountPage(id, after) {
       h("div", { class: "stat" }, h("div", { class: "k" }, "Betalt i gebyr"), h("div", { class: "v num" }, kr(a.fees))))));
   // handlene
   const trades = [...a.events].reverse();
-  root.append(card("Handler", trades.length ? `${trades.length} stk` : null,
+  root.append(card("Handler", a.trades ? `${a.trades} stk${trades.length < a.trades ? `, de siste ${trades.length} vises` : ""}` : null,
     trades.length ? h("div", {}, trades.map((e) => h("div", { class: "trade" },
       h("div", { class: `ic ${e.action === "BUY" ? "buy" : "sell"}`, "aria-hidden": "true" }, e.action === "BUY" ? "▲" : "▼"),
       h("div", {}, h("div", { class: "t1" }, e.action === "BUY" ? "Kjøp" : "Salg", " ", h("span", { class: "tag" }, REASON[e.reason] || "handel")),
-        h("div", { class: "t2" }, `${shortDate(e.day, true)} · kurs ${S.book === "firi" ? kr0(e.price) : `${nf0.format(e.price)} $`}`)),
+        h("div", { class: "t2" }, `${e.price_at ? hourDate(e.price_at) : shortDate(e.day, true)} · kurs ${S.book === "firi" ? kr0(e.price) : `${nf0.format(e.price)} $`}`)),
       h("div", { class: "amt num" }, kr(e.amount), h("div", { class: "t2" }, `gebyr ${kr(e.fee)}`)))))
       : h("p", { class: "empty" }, "Ingen handler ennå.")));
   root.append(foot());
@@ -328,7 +368,7 @@ addEventListener("resize", () => { if (Math.abs(innerWidth - lastW) > 20) { last
 
 // ---------------------------------------------------------------- innlogging (bare når siden er publisert)
 const FAMILY_NAMES = { A: "Modellens signal", B: "Trend", C: "Snitt med margin", D: "Signal med filter", E: "Rolig marked",
-  F: "Kjøp etter fall", G: "Utbrudd", H: "Med stopp", MS: "Størrelse", BASE: "Grunnlinjer" };
+  F: "Kjøp etter fall", G: "Utbrudd", H: "Med stopp", MS: "Størrelse", BASE: "Grunnlinjer", S: "Følger signalet" };
 let loadedAt = 0;
 
 function norsk(e) {
@@ -407,6 +447,8 @@ async function start() {
     doc.familyNames = { ...FAMILY_NAMES };
     for (const f of doc.books[S.book]?.summary?.families || []) doc.familyNames[f.family] = f.name;
     S.doc = doc;
+    const nAcc = doc.books[S.book]?.summary?.accounts;
+    if (nAcc) document.querySelector(".brand-sub").textContent = `${nAcc} kontoer · ingen ekte penger`;
     loadedAt = Date.now();
     render();
   } catch (e) {

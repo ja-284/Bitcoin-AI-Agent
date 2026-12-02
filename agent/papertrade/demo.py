@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from agent.papertrade import run as R
+from agent.papertrade import signal as G
 from agent.papertrade import snapshot as P
 from agent.papertrade import strategies as S
 
@@ -39,7 +40,8 @@ def synthetic_record(days: int, seed: int):
 
 def build(days: int = 330, paper_days: int = 120, seed: int = 7) -> dict:
     rng = np.random.default_rng(seed + 1)
-    df = S.daily_frame(*synthetic_record(days, seed))
+    pred, shadow = synthetic_record(days, seed)
+    df = S.daily_frame(pred, shadow)
     specs = S.strategy_set(df)
     first = len(df) - paper_days
     states: dict = {}
@@ -74,8 +76,16 @@ def build(days: int = 330, paper_days: int = 120, seed: int = 7) -> dict:
             amount = float(rng.exponential(0.002))
             trades.append({"traded_at": t, "side": side, "price": price, "amount": amount, "total": price * amount,
                            "fetched_at": min(t + timedelta(minutes=50), end)})
+    # E044: kontoene som følger signalet hver time, de siste 30 dagene, med den ekte koden (agent/papertrade/signal.py)
+    signal_rows, sstates = [], {}
+    for as_of, close, sig, score in pred[-30 * 24:]:
+        mid = close * NOK_PER_USD
+        half = mid * float(rng.uniform(0.0035, 0.0075))
+        for r in G.step_hour(sstates, as_of, sig, score, close, (mid - half, mid + half)):
+            sstates[(r["strategy"], r["book"])] = R.engine.State(**r["state"])
+            signal_rows.append(r)
     return P.build_document(day_rows, ledger, quotes, trades, [], now=end + timedelta(minutes=13), fictional=True,
-                            first_day=day_rows[0]["day"])
+                            first_day=day_rows[0]["day"], signal_rows=signal_rows)
 
 
 def main(argv: list[str] | None = None) -> int:

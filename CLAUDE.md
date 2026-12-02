@@ -1414,6 +1414,30 @@ locally, the audit record).**
   DVOL-endringen på døgn (−18 pp, svært bredt). Ingen varianter på historikken.
 - Ingenting i prediksjonen, de frosne modellene, sporene, sjekkpunktene eller holdout-perioden er endret.
 
+**2026-12-02 — statussjekk etter to uker; retningssporets første titt; E044, kontoer som følger signalet hver time.**
+- **Driften (2026-11-16 20:00 → 12-02 13:00 UTC):**
+  - 378 av 378 timer lagret, ingen mangler; 0 feil på begge skyggesporene;
+  - papirhandelen: 16 dager (11-16 → 12-01), 0 feil, mobilsidens dokument oppdatert hver time;
+  - markedskonteksten: 379 timer per kilde (Deribit 376, tre HTTP-feil 11-27);
+  - Firi-loggen: 382 timer og 4 566 handler.
+- **API-kredittene gikk tomme:** 22 timer (2026-11-30 22:00 → 12-01 19:00 UTC) ble lagret uten nyhetsscore og
+  forklaring («credit balance is too low»). Radene er merket, og alt etter det er i orden.
+  - Det påvirker bare nyhetene: ~22 færre brukbare timer til nyhetsdommen.
+  - Prediksjonen, skyggesporene, papirhandelen og innsamlingen bruker ikke AI og er urørt.
+- **Retningssporets 1 000-timers første titt** (E034), tatt i første økt etter at størrelsen ble nådd, som registrert.
+  Integriteten er 9/9. Den er bare marginalt bedre enn grunnraten: Brier +0,00051 [−0,00126, +0,00212], AUC 0,516.
+  Ingen dom (`research/monitoring/direction_checkpoint_1000h.md`).
+- **Hvorfor 106 av 118 papirkontoer var uendret:** ingen av dem hadde handlet.
+  - 53 venter på lang nok historikk;
+  - resten handler bare når en betingelse slår til, og Bitcoin falt 8 %;
+  - A-familien (signalet kl. 23) fikk aldri et KJØP.
+- **E044 (registrert `2963e84` før koden; eierens ønske):** to timekontoer, «Følger signalet · alt inn/ut» og
+  «Følger signalet · etter styrke».
+  - Bøkene er modell og Firi, pluss en nullkost-referanse.
+  - Egen tabell `paper_signal_ledger`, med kontoene på mobilsiden.
+  - Ingen konto er fjernet.
+- **Ukerevisjonen er forfalt** siden ≈ 2026-11-18; ikke kjørt i dag.
+
 ## Research phase — rules and decisions (2026-09-19)
 
 The user's research brief (from ChatGPT, reviewed and adopted) governs everything after Phase 1. Its order is binding: **fix → prove the fixes → evaluate what exists → improve only on evidence.** Decisions already made:
